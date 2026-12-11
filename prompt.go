@@ -85,6 +85,11 @@ func (p *Prompt) Run() {
 
 				p.completion.Update(*p.buf.Document())
 
+				// handleSignals is stopped while the executor runs, so a
+				// SIGWINCH from resizing the terminal during a command is
+				// lost: read the size again rather than keep rendering for
+				// the old one.
+				p.renderer.UpdateWinSize(p.in.GetWinSize())
 				p.renderer.Render(p.buf, p.completion)
 
 				if p.exitChecker != nil && p.exitChecker(e.input, true) {
@@ -268,14 +273,24 @@ func (p *Prompt) Input() string {
 
 func (p *Prompt) readBuffer(bufCh chan []byte, stopCh chan struct{}) {
 	debug.Log("start reading buffer")
+	var pending []byte
 	for {
 		select {
 		case <-stopCh:
 			debug.Log("stop reading buffer")
 			return
 		default:
-			if b, err := p.in.Read(); err == nil && !(len(b) == 1 && b[0] == 0) {
-				bufCh <- b
+			if b, err := p.in.Read(); err == nil {
+				pending = append(pending, b...)
+			}
+			// A read holds every key that arrived since the last one: feed
+			// them one at a time, see splitKeys.
+			var keys [][]byte
+			keys, pending = splitKeys(pending, p.ASCIICodeBindings)
+			for _, k := range keys {
+				if !(len(k) == 1 && k[0] == 0) {
+					bufCh <- k
+				}
 			}
 		}
 		time.Sleep(10 * time.Millisecond)
