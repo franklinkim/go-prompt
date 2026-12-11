@@ -85,6 +85,11 @@ func (p *Prompt) Run() {
 
 				p.completion.Update(*p.buf.Document())
 
+				// handleSignals is stopped while the executor runs, so a
+				// SIGWINCH from resizing the terminal during a command is
+				// lost: read the size again rather than keep rendering for
+				// the old one.
+				p.renderer.UpdateWinSize(p.in.GetWinSize())
 				p.renderer.Render(p.buf, p.completion)
 
 				if p.exitChecker != nil && p.exitChecker(e.input, true) {
