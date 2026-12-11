@@ -83,16 +83,11 @@ func (r *Render) UpdateWinSize(ws *WinSize) {
 	r.col = ws.Col
 }
 
-func (r *Render) renderWindowTooSmall() {
-	r.out.CursorGoTo(0, 0)
-	r.out.EraseScreen()
-	r.out.SetColor(DarkRed, White, false)
-	r.out.WriteStr("Your console window is too small...")
-}
-
-func (r *Render) renderCompletion(buf *Buffer, completions *CompletionManager) {
+// renderCompletion renders the completion menu below the input, in at most
+// maxRows rows.
+func (r *Render) renderCompletion(buf *Buffer, completions *CompletionManager, maxRows int) {
 	suggestions := completions.GetSuggestions()
-	if len(completions.GetSuggestions()) == 0 {
+	if len(suggestions) == 0 || maxRows <= 0 {
 		return
 	}
 	prefix := r.getCurrentPrefix()
@@ -107,7 +102,16 @@ func (r *Render) renderCompletion(buf *Buffer, completions *CompletionManager) {
 	if windowHeight > int(completions.max) {
 		windowHeight = int(completions.max)
 	}
-	formatted = formatted[completions.verticalScroll : completions.verticalScroll+windowHeight]
+	if windowHeight > maxRows {
+		windowHeight = maxRows
+	}
+	// verticalScroll keeps the selection inside a menu of completions.max
+	// rows: scroll further when fewer rows fit.
+	scroll := completions.verticalScroll
+	if completions.selected >= scroll+windowHeight {
+		scroll = completions.selected - windowHeight + 1
+	}
+	formatted = formatted[scroll : scroll+windowHeight]
 	r.prepareArea(windowHeight)
 
 	cursor := runewidth.StringWidth(prefix) + runewidth.StringWidth(buf.Document().TextBeforeCursor())
@@ -119,7 +123,7 @@ func (r *Render) renderCompletion(buf *Buffer, completions *CompletionManager) {
 	contentHeight := len(completions.tmp)
 
 	fractionVisible := float64(windowHeight) / float64(contentHeight)
-	fractionAbove := float64(completions.verticalScroll) / float64(contentHeight)
+	fractionAbove := float64(scroll) / float64(contentHeight)
 
 	scrollbarHeight := int(clamp(float64(windowHeight), 1, float64(windowHeight)*fractionVisible))
 	scrollbarTop := int(float64(windowHeight) * fractionAbove)
@@ -128,7 +132,7 @@ func (r *Render) renderCompletion(buf *Buffer, completions *CompletionManager) {
 		return scrollbarTop <= row && row <= scrollbarTop+scrollbarHeight
 	}
 
-	selected := completions.selected - completions.verticalScroll
+	selected := completions.selected - scroll
 	r.out.SetColor(White, Cyan, false)
 	for i := 0; i < windowHeight; i++ {
 		r.out.CursorDown(1)
@@ -180,13 +184,14 @@ func (r *Render) Render(buffer *Buffer, completion *CompletionManager) {
 	prefix := r.getCurrentPrefix()
 	cursor := runewidth.StringWidth(prefix) + runewidth.StringWidth(line)
 
-	// prepare area
+	// The completion menu gets the rows below the input. A window too small
+	// for all of it gets fewer, rather than an erased screen: erasing it, and
+	// moving the cursor home to print a warning, broke the cursor position
+	// every later render starts from.
 	_, y := r.toPos(cursor)
-
-	h := y + 1 + int(completion.max)
-	if h > int(r.row) || completionMargin > int(r.col) {
-		r.renderWindowTooSmall()
-		return
+	menuRows := int(r.row) - (y + 1)
+	if completionMargin > int(r.col) {
+		menuRows = 0
 	}
 
 	// Rendering
@@ -203,7 +208,7 @@ func (r *Render) Render(buffer *Buffer, completion *CompletionManager) {
 
 	cursor = r.backward(cursor, runewidth.StringWidth(line)-buffer.DisplayCursorPosition())
 
-	r.renderCompletion(buffer, completion)
+	r.renderCompletion(buffer, completion, menuRows)
 	if suggest, ok := completion.GetSelectedSuggestion(); ok {
 		cursor = r.backward(cursor, runewidth.StringWidth(buffer.Document().GetWordBeforeCursorUntilSeparator(completion.wordSeparator)))
 
